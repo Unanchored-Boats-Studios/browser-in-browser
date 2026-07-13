@@ -20,15 +20,21 @@
   let currentUrl = '';
   let shadow = null;
 
-  // ── Init shadow DOM for isolation ──
+  // ── Init shadow DOM for style isolation ──
   function initShadow() {
     if (!shadow) {
       shadow = contentFrame.attachShadow({ mode: 'open' });
-      // Global reset inside shadow so proxied pages have a clean slate
       const resetStyle = document.createElement('style');
       resetStyle.textContent = `
-        :host { all: initial; }
-        *, *::before, *::after { box-sizing: border-box; }
+        :host {
+          display: block;
+          width: 100%;
+          height: 100%;
+          overflow: auto;
+          background: #fff;
+          color: #000;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
       `;
       shadow.appendChild(resetStyle);
     }
@@ -82,9 +88,62 @@
 
   function updateLockIcon(url) {
     try {
-      lockIcon.textContent = new URL(url).protocol === 'https:' ? '🔒' : '⚠️';
+      lockIcon.textContent = new URL(url).protocol === 'https:' ? '\uD83D\uDD12' : '\u26A0\uFE0F';
     } catch {
-      lockIcon.textContent = '🔒';
+      lockIcon.textContent = '\uD83D\uDD12';
+    }
+  }
+
+  // ── CSS inlining: fetch <link> stylesheets and inject as <style> ──
+  async function inlineStylesheets(root, baseUrl) {
+    const links = root.querySelectorAll('link[rel="stylesheet"]');
+    const fetches = Array.from(links).map(async (link) => {
+      const href = link.getAttribute('href');
+      if (!href) return null;
+
+      let cssUrl;
+      if (href.startsWith('/api/proxy?url=')) {
+        cssUrl = decodeURIComponent(href.slice('/api/proxy?url='.length));
+      } else {
+        try {
+          cssUrl = new URL(href, baseUrl).href;
+        } catch {
+          return null;
+        }
+      }
+
+      try {
+        const resp = await fetch(proxyUrl(cssUrl));
+        if (!resp.ok) return null;
+        let css = await resp.text();
+        // Rewrite any url() inside the CSS that somehow weren't caught
+        css = css.replace(/url\(\s*["']?([^"')]+)["']?\s*\)/gi, (m, ref) => {
+          if (ref.startsWith('data:') || ref.startsWith('#') || ref.startsWith('/api/proxy')) return m;
+          try {
+            const abs = new URL(ref, cssUrl).href;
+            return `url(/api/proxy?url=${encodeURIComponent(abs)})`;
+          } catch {
+            return m;
+          }
+        });
+        return { link, css };
+      } catch {
+        return null;
+      }
+    });
+
+    const results = await Promise.allSettled(fetches);
+    const styleEl = document.createElement('style');
+    let combined = '';
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) {
+        combined += r.value.css + '\n';
+        r.value.link.remove();
+      }
+    }
+    if (combined) {
+      styleEl.textContent = combined;
+      root.insertBefore(styleEl, root.firstChild.nextSibling || null);
     }
   }
 
@@ -98,7 +157,6 @@
     updateLockIcon(url);
 
     if (addToHistory) {
-      // Trim forward history
       navHistory.splice(historyIndex + 1);
       navHistory.push(url);
       historyIndex = navHistory.length - 1;
@@ -117,7 +175,7 @@
       urlBar.value = getDisplayUrl(proxiedUrl);
       updateLockIcon(proxiedUrl);
 
-      renderHtml(html, proxiedUrl);
+      await renderHtml(html, proxiedUrl);
       setStatus(getDisplayUrl(proxiedUrl));
     } catch (err) {
       renderError(url, err.message);
@@ -126,27 +184,26 @@
     }
   }
 
-  function renderHtml(html, baseUrl) {
+  async function renderHtml(html, baseUrl) {
     welcomeScreen.style.display = 'none';
     contentFrame.style.display = 'block';
     const root = initShadow();
 
-    // Clear previous content (keep the reset style)
     while (root.childNodes.length > 1) {
       root.removeChild(root.lastChild);
     }
 
-    // Edge function rewrites all URLs to absolute proxy paths
     const container = document.createElement('div');
     container.id = 'page-content';
     container.innerHTML = html;
     root.appendChild(container);
 
-    // Inject event listeners inside shadow DOM
+    // Fetch <link> CSS and inline as <style> for reliability in shadow DOM
+    await inlineStylesheets(container, baseUrl);
+
     interceptNavigation(root, baseUrl);
     interceptForms(root, baseUrl);
 
-    // Scroll to top
     contentFrame.scrollTop = 0;
   }
 
@@ -159,19 +216,21 @@
       root.removeChild(root.lastChild);
     }
 
-    root.innerHTML = `
+    const container = document.createElement('div');
+    container.innerHTML = `
       <style>
-        body { font-family: sans-serif; padding: 40px; color: #333; }
-        h2 { color: #d32f2f; }
-        .url { color: #666; word-break: break-all; font-family: monospace; font-size: 13px; }
+        .error-page { font-family: sans-serif; padding: 40px; color: #333; }
+        .error-page h2 { color: #d32f2f; }
+        .error-page .url { color: #666; word-break: break-all; font-family: monospace; font-size: 13px; }
       </style>
-      <div>
+      <div class="error-page">
         <h2>Failed to load page</h2>
         <p class="url">${url}</p>
         <p>${message}</p>
         <p style="margin-top:16px;color:#888;">The site may block proxy requests or the URL may be invalid.</p>
       </div>
     `;
+    root.appendChild(container);
     setStatus('Error');
   }
 
@@ -188,7 +247,6 @@
       e.preventDefault();
 
       let targetUrl;
-      // Edge function rewrites href to /api/proxy?url=<encoded>
       if (href.startsWith('/api/proxy?url=')) {
         targetUrl = decodeURIComponent(href.slice('/api/proxy?url='.length));
       } else {
@@ -290,7 +348,6 @@
   window.addEventListener('popstate', (e) => {
     if (e.state && e.state.url) {
       const url = e.state.url;
-      // Find in history or add
       const idx = navHistory.indexOf(url);
       if (idx !== -1) {
         historyIndex = idx;
@@ -303,6 +360,5 @@
     }
   });
 
-  // Set initial state
   window.history.replaceState({ url: '' }, '', window.location.pathname);
 })();
