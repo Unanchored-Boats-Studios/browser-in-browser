@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Browser in a Browser</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="browser">
+    <div id="chrome">
+      <div id="nav-buttons">
+        <button id="btn-back" title="Back" disabled>&#9664;</button>
+        <button id="btn-forward" title="Forward" disabled>&#9654;</button>
+        <button id="btn-refresh" title="Refresh">&#8635;</button>
+        <button id="btn-home" title="Home">&#8962;</button>
+      </div>
+      <div id="url-bar-container">
+        <span id="lock-icon">&#128274;</span>
+        <input type="text" id="url-bar" placeholder="Enter a URL and press Enter" spellcheck="false" autocomplete="off">
+      </div>
+      <div id="status-area">
+        <span id="status-text"></span>
+      </div>
+    </div>
+    <div id="viewport">
+      <div id="welcome-screen">
+        <div class="welcome-content">
+          <h1>&#127760; Browser in a Browser</h1>
+          <p>Type a URL above to start browsing</p>
+          <div class="quick-links">
+            <button class="quick-link" data-url="https://example.com">example.com</button>
+            <button class="quick-link" data-url="https://en.wikipedia.org">Wikipedia</button>
+            <button class="quick-link" data-url="https://news.ycombinator.com">Hacker News</button>
+            <button class="quick-link" data-url="https://lite.cnn.com">CNN Lite</button>
+          </div>
+        </div>
+      </div>
+      <div id="content-frame" style="display:none;"></div>
+      <div id="loading-bar" style="display:none;">
+        <div id="loading-progress"></div>
+      </div>
+    </div>
+  </div>
+  <script src="/browser.js"></script>
+</body>
+</html>
